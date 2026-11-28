@@ -8,11 +8,157 @@ local C_Spell_GetOverrideSpell          = C_Spell and C_Spell.GetOverrideSpell
 local overrideSpellCache = {}
 local overrideCacheTime = -1
 
-
 local spellBookCache = {}
 local spellNameDuration = {}
 local spellNameTrackedID = {}
 MaxDps.DOTSName = {}
+
+local CATEGORY_FALLBACK = {
+    HiddenAura  = -2,
+    HiddenSpell = -1,
+    Essential   = 0,
+    Utility     = 1,
+    TrackedBuff = 2,
+    TrackedBar  = 3,
+}
+
+local function GetCategoryEnum()
+    local categories = Enum and Enum.CooldownViewerCategory
+    if type(categories) == "table" and next(categories) then
+        return categories
+    end
+    return CATEGORY_FALLBACK
+end
+
+local allCategoryValues
+local function GetAllCategoryValues()
+    if allCategoryValues then return allCategoryValues end
+    allCategoryValues = {}
+    local seen = {}
+    for _, value in pairs(GetCategoryEnum()) do
+        if type(value) == "number" and not seen[value] then
+            seen[value] = true
+            allCategoryValues[#allCategoryValues + 1] = value
+        end
+    end
+    table.sort(allCategoryValues, function(a, b) return a > b end)
+    return allCategoryValues
+end
+
+local AURA_CATEGORY_NAMES = { "TrackedBuff", "TrackedBar", "HiddenAura" }
+
+local function SafeCategorySet(category)
+    if not (C_CooldownViewer and C_CooldownViewer.GetCooldownViewerCategorySet) then return nil end
+    local ok, ids = pcall(C_CooldownViewer.GetCooldownViewerCategorySet, category, true)
+    if ok and type(ids) == "table" then return ids end
+    return nil
+end
+
+local PLAYER_SCOPED_IDS = {
+    8075,
+    8835,
+    3599,
+    8190,
+}
+
+local function IsPlayerScoped(spellID)
+    if not spellID then return false end
+    if C_Spell.IsSpellHelpful(spellID) then return true end
+    local name = C_Spell.GetSpellName(spellID)
+    if not name then return false end
+    for i = 1, #PLAYER_SCOPED_IDS do
+        if C_Spell.GetSpellName(PLAYER_SCOPED_IDS[i]) == name then return true end
+    end
+    return false
+end
+
+local MAX_TOTEM_SLOTS = MAX_TOTEMS or 4
+local TOTEM_PAIR_WINDOW = 0.2
+
+local totemSlotSpell = {}
+local knownTotemNames = {}
+local pendingSlots = {}
+local lastCastName, lastCastTime = nil, 0
+
+local function TotemSlotUp(slot)
+    if not GetTotemDuration then return false end
+    local ok, dur = pcall(GetTotemDuration, slot)
+    if not ok then return false end
+    if MaxDps:issecretvalue(dur) then return true end
+    return dur ~= nil
+end
+
+local function AssignSlot(slot, name)
+    totemSlotSpell[slot] = name
+    knownTotemNames[name] = true
+end
+
+local function SeedTotemSlots()
+    if not GetTotemInfo then return end
+    for slot = 1, MAX_TOTEM_SLOTS do
+        if not TotemSlotUp(slot) then
+            totemSlotSpell[slot] = nil
+        elseif not totemSlotSpell[slot] then
+            local ok, _, totemName = pcall(GetTotemInfo, slot)
+            if ok and type(totemName) == "string" and not MaxDps:issecretvalue(totemName)
+               and totemName ~= "" then
+                AssignSlot(slot, (totemName:gsub("%s+[IVXLC]+$", "")))
+            end
+        end
+    end
+end
+
+local totemFrame = CreateFrame("Frame")
+totemFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+totemFrame:RegisterEvent("PLAYER_TOTEM_UPDATE")
+totemFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+totemFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+totemFrame:SetScript("OnEvent", function(_, event, arg1, _, spellId)
+    local now = GetTime()
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        if MaxDps:issecretvalue(spellId) then return end
+        local name = spellId and C_Spell.GetSpellName(spellId)
+        if not name then return end
+        lastCastName, lastCastTime = name, now
+        for slot, filledAt in pairs(pendingSlots) do
+            if now - filledAt <= TOTEM_PAIR_WINDOW then
+                AssignSlot(slot, name)
+            end
+            pendingSlots[slot] = nil
+        end
+    elseif event == "PLAYER_TOTEM_UPDATE" then
+        local slot = arg1
+        if MaxDps:issecretvalue(slot) or type(slot) ~= "number" then return end
+        if TotemSlotUp(slot) then
+            if lastCastName and now - lastCastTime <= TOTEM_PAIR_WINDOW then
+                AssignSlot(slot, lastCastName)
+            else
+                pendingSlots[slot] = now
+            end
+        else
+            totemSlotSpell[slot] = nil
+            pendingSlots[slot] = nil
+        end
+    else
+        SeedTotemSlots()
+    end
+end)
+
+local function TotemActive(spellName)
+    if not spellName then return nil end
+    for slot = 1, MAX_TOTEM_SLOTS do
+        if totemSlotSpell[slot] == spellName then
+            if TotemSlotUp(slot) then return true end
+            totemSlotSpell[slot] = nil
+        end
+    end
+    if knownTotemNames[spellName] then return false end
+    return nil
+end
+
+function MaxDps.IsTotemActive(spellID)
+    return TotemActive(spellID and C_Spell.GetSpellName(spellID)) == true
+end
 
 function MaxDps.CacheSpells()
 
@@ -50,14 +196,26 @@ function MaxDps.CacheSpells()
         spellNameDuration[C_Spell.GetSpellName(id)] = duration
     end
 
-    local cooldownIDs = C_CooldownViewer.GetCooldownViewerCategorySet(Enum.CooldownViewerCategory.TrackedBuff, true)
-    if cooldownIDs then
-        for i, id in ipairs(cooldownIDs) do
-            local info = C_CooldownViewer.GetCooldownViewerCooldownInfo(id)
-            if info and info.spellID  then
-                local name = C_Spell.GetSpellName(info.spellID)
-                if name then
-                    spellNameTrackedID[name] = info.spellID
+    local categories = GetCategoryEnum()
+    for _, categoryName in ipairs(AURA_CATEGORY_NAMES) do
+        local category = categories[categoryName]
+        local cooldownIDs = category and SafeCategorySet(category)
+        if cooldownIDs then
+            for _, id in ipairs(cooldownIDs) do
+                local ok, info = pcall(C_CooldownViewer.GetCooldownViewerCooldownInfo, id)
+                if ok and info and info.spellID then
+                    local name = C_Spell.GetSpellName(info.spellID)
+                    if name and not spellNameTrackedID[name] then
+                        spellNameTrackedID[name] = info.spellID
+                    end
+                    if type(info.linkedSpellIDs) == "table" then
+                        for _, linkedID in ipairs(info.linkedSpellIDs) do
+                            local linkedName = type(linkedID) == "number" and C_Spell.GetSpellName(linkedID)
+                            if linkedName and not spellNameTrackedID[linkedName] then
+                                spellNameTrackedID[linkedName] = info.spellID
+                            end
+                        end
+                    end
                 end
             end
         end
@@ -121,23 +279,14 @@ local function ResolveCooldownIDs(entry)
         return entry.cooldownIDs
     end
 
-    local maxCategory = 3
-    local categories = Enum and Enum.CooldownViewerCategory
-    if type(categories) == "table" then
-        for _, category in pairs(categories) do
-            if type(category) == "number" and category > maxCategory then
-                maxCategory = category
-            end
-        end
-    end
-
-    for category = 0, maxCategory do
-        local ok, cooldownIDs = pcall(cooldownViewer.GetCooldownViewerCategorySet, category, true)
-        if ok and type(cooldownIDs) == "table" then
+    for _, category in ipairs(GetAllCategoryValues()) do
+        local cooldownIDs = SafeCategorySet(category)
+        if cooldownIDs then
             for i = 1, #cooldownIDs do
                 local cooldownID = cooldownIDs[i]
                 local okInfo, info = pcall(cooldownViewer.GetCooldownViewerCooldownInfo, cooldownID)
-                if okInfo and Matches(entry, info) and type(cooldownID) == "number" then
+                if okInfo and Matches(entry, info) and type(cooldownID) == "number"
+                   and entry.cooldownIDs[cooldownID] == nil then
                     entry.cooldownIDs[cooldownID] = category
                 end
             end
@@ -150,10 +299,9 @@ end
 local auraCategories
 local function IsAuraCategory(category)
     if not auraCategories then
-        local categories = Enum and Enum.CooldownViewerCategory or {}
+        local categories = GetCategoryEnum()
         auraCategories = {}
-        for _, name in ipairs({ "TrackedBuff", "TrackedBar", "HiddenPassive", "EquipSlotTracked",
-                                "SpecAgnosticTracked", "GroupBuff" }) do
+        for _, name in ipairs(AURA_CATEGORY_NAMES) do
             if categories[name] then auraCategories[categories[name]] = true end
         end
     end
@@ -206,12 +354,11 @@ local function makeWatcher()
     if not MaxDps.CooldownViewerWatcher then
         local watcherExpire = 0
         local watcher = CreateFrame("Frame")
-        watcher:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
-        watcher:SetScript("OnEvent", function(_, _, unit, _, spellId)
+        watcher:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+        watcher:SetScript("OnEvent", function(_, _, _, _, spellId)
+            if MaxDps:issecretvalue(spellId) then return end
             local origSpellName = C_Spell.GetSpellName(spellId)
-            local canCompare = C_Secrets.CanCompareUnitTokens(unit, "player")
-            local sameUnit = not C_Secrets.ShouldUnitIdentityBeSecret(unit) and canCompare and UnitIsUnit(unit, "player") or false
-            if sameUnit then
+            if origSpellName then
                 watcherExpire = MaxDps.DOTS[spellId] and GetTime() + MaxDps.DOTS[spellId]
                 or MaxDps.DOTSName[origSpellName] and GetTime() + MaxDps.DOTSName[origSpellName]
                 or C_Spell.IsSpellHelpful(spellId) and  spellNameDuration[origSpellName] and GetTime() + spellNameDuration[origSpellName]
@@ -219,11 +366,7 @@ local function makeWatcher()
                 or GetTime() + 9
                 local targetGUID = not C_Secrets.ShouldUnitIdentityBeSecret("target") and UnitGUID("target")
                 local UID
-                if C_Spell.IsSpellHelpful(spellId) or
-                spellId == 8075 or
-                spellId == 8835 or
-                spellId == 3599 or
-                spellId == 8190 then
+                if IsPlayerScoped(spellId) then
                     UID = "player"
                 elseif targetGUID and not MaxDps:issecretvalue(targetGUID) then
                     UID = targetGUID
@@ -276,6 +419,7 @@ end
 function MaxDps.IsTrackedAuraActive(spellID)
     if not spellID then return nil end
     local origSpellName = C_Spell.GetSpellName(spellID)
+
     local spells = spellBookCache[origSpellName]
     local highestSpellRank = nil
     if spells and #spells > 0 then
@@ -312,11 +456,7 @@ function MaxDps.IsTrackedAuraActive(spellID)
     if entry.cooldownIDs == nil then entry.resolvedAt = GetTime() end
     local targetGUID = UnitGUID("target")
     local UID
-    if C_Spell.IsSpellHelpful(spellID) or
-    spellID == 8075 or
-    spellID == 8835 or
-    spellID == 3599 or
-    spellID == 8190 then
+    if IsPlayerScoped(spellID) then
         UID = "player"
     elseif targetGUID and not MaxDps:issecretvalue(targetGUID) then
         UID = targetGUID
@@ -327,9 +467,9 @@ function MaxDps.IsTrackedAuraActive(spellID)
     local enabled = GetCVar("cooldownViewerEnabled")
     local viewerBuff = ViewerBuffActive(entry)
     if enabled == "1" and viewerBuff then
-        return ViewerBuffActive(entry)
+        return viewerBuff
     else
-        return ViewerBuffActive(entry) or (not IsInInstance() and MaxDps.watcherExpires[UID] and MaxDps.watcherExpires[UID][origSpellName] and GetTime() < MaxDps.watcherExpires[UID][origSpellName])
+        return viewerBuff or (not IsInInstance() and MaxDps.watcherExpires[UID] and MaxDps.watcherExpires[UID][origSpellName] and GetTime() < MaxDps.watcherExpires[UID][origSpellName])
     end
 end
 
@@ -411,11 +551,7 @@ end
 function MaxDps.Stacks(_unit, spellID, filter)
     local targetGUID = UnitGUID("target")
     local UID
-    if C_Spell.IsSpellHelpful(spellID) or
-    spellID == 8075 or
-    spellID == 8835 or
-    spellID == 3599 or
-    spellID == 8190 then
+    if IsPlayerScoped(spellID) then
         UID = "player"
     elseif targetGUID and not MaxDps:issecretvalue(targetGUID) then
         UID = targetGUID
