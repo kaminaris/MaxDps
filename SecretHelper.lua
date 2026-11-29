@@ -469,7 +469,7 @@ function MaxDps.IsTrackedAuraActive(spellID)
     if enabled == "1" and viewerBuff then
         return viewerBuff
     else
-        return viewerBuff or (not IsInInstance() and MaxDps.watcherExpires[UID] and MaxDps.watcherExpires[UID][origSpellName] and GetTime() < MaxDps.watcherExpires[UID][origSpellName])
+        return viewerBuff or (MaxDps.watcherExpires[UID] and MaxDps.watcherExpires[UID][origSpellName] and GetTime() < MaxDps.watcherExpires[UID][origSpellName])
     end
 end
 
