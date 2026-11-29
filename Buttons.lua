@@ -516,6 +516,10 @@ function MaxDps:Fetch(event)
         self:FetchG15Buttons()
     end
 
+    if IsAddOnLoaded('GamepadXIV') then
+        self:FetchGamepadXIVButtons()
+    end
+
     if IsAddOnLoaded('SyncUI') then
         self:FetchSyncUI()
     end
@@ -887,6 +891,21 @@ function MaxDps:FetchG15Buttons()
         i = i + 1
 
         self:AddStandardButton(button)
+    end
+end
+
+function MaxDps:FetchGamepadXIVButtons()
+    local groups = { "L", "R", "WL", "WR" }
+
+    for _, group in ipairs(groups) do
+        for i = 1, 8 do
+            local name = "GamepadXIVBtn" .. group .. i
+            local btn = _G[name]
+
+            if btn then
+                self:AddStandardButton(btn)
+            end
+        end
     end
 end
 
