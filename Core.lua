@@ -379,6 +379,7 @@ function MaxDps:OnEnable()
     --self:RegisterBucketEvent('ACTIONBAR_UPDATE_STATE', 1, 'ButtonFetch')
     self:RegisterEvent('UPDATE_BONUS_ACTIONBAR', 'ButtonFetch')
     self:RegisterEvent('UPDATE_SHAPESHIFT_FORM', 'ButtonFetch')
+    self:RegisterEvent('ACTION_RANGE_CHECK_UPDATE', 'ButtonFetch')
     if C_EventUtils.IsEventValid('LEARNED_SPELL_IN_TAB') then
         self:RegisterEvent('LEARNED_SPELL_IN_TAB', 'ButtonFetch')
     end
