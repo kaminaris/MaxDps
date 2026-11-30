@@ -1291,7 +1291,7 @@ function MaxDps:GlowSpell(spellId)
         foundspell = true
     end
 
-    if (MaxDps:IsRetailWow() and not foundspell) or (MaxDps:IsForeverWow() and not foundspell) or (MaxDps:IsClassicWow() or MaxDps:IsTBCWow()) then
+    if (MaxDps:IsRetailWow() and not foundspell) or (MaxDps:IsForeverWow() or MaxDps:IsClassicWow() or MaxDps:IsTBCWow()) then
         C_Spell.RequestLoadSpellData(spellId)
         local searchName = GetSpellName and GetSpellName(spellId) or GetSpellInfo(spellId)
         for spellid,v in pairs(self.Spells) do
