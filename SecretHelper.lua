@@ -72,15 +72,45 @@ local function IsPlayerScoped(spellID)
     return false
 end
 
+-- totem tracking that understands Call of the Elements/Ancestors/Spirits
 local MAX_TOTEM_SLOTS = MAX_TOTEMS or 4
-local TOTEM_PAIR_WINDOW = 0.2
+local TOTEM_PAIR_WINDOW = 0.5
 
-local totemSlotSpell = {}
+local FIRE_SLOT  = FIRE_TOTEM_SLOT  or 1
+local EARTH_SLOT = EARTH_TOTEM_SLOT or 2
+local WATER_SLOT = WATER_TOTEM_SLOT or 3
+local AIR_SLOT   = AIR_TOTEM_SLOT   or 4
+
+-- English fallback for which slot a totem lives in (used only when the game
+-- cannot tell us via GetMultiCastTotemSpells)
+local TOTEM_ELEMENT = {
+    ["Searing Totem"] = FIRE_SLOT, ["Fire Nova Totem"] = FIRE_SLOT, ["Magma Totem"] = FIRE_SLOT,
+    ["Flametongue Totem"] = FIRE_SLOT, ["Frost Resistance Totem"] = FIRE_SLOT, ["Totem of Wrath"] = FIRE_SLOT,
+    ["Fire Elemental Totem"] = FIRE_SLOT,
+    ["Stoneskin Totem"] = EARTH_SLOT, ["Earthbind Totem"] = EARTH_SLOT, ["Stoneclaw Totem"] = EARTH_SLOT,
+    ["Strength of Earth Totem"] = EARTH_SLOT, ["Tremor Totem"] = EARTH_SLOT, ["Earth Elemental Totem"] = EARTH_SLOT,
+    ["Healing Stream Totem"] = WATER_SLOT, ["Mana Spring Totem"] = WATER_SLOT, ["Poison Cleansing Totem"] = WATER_SLOT,
+    ["Disease Cleansing Totem"] = WATER_SLOT, ["Fire Resistance Totem"] = WATER_SLOT, ["Mana Tide Totem"] = WATER_SLOT,
+    ["Cleansing Totem"] = WATER_SLOT,
+    ["Grounding Totem"] = AIR_SLOT, ["Nature Resistance Totem"] = AIR_SLOT, ["Windfury Totem"] = AIR_SLOT,
+    ["Sentry Totem"] = AIR_SLOT, ["Windwall Totem"] = AIR_SLOT, ["Grace of Air Totem"] = AIR_SLOT,
+    ["Tranquil Air Totem"] = AIR_SLOT, ["Wrath of Air Totem"] = AIR_SLOT,
+}
+
+local CALL_SPELL_IDS = { [66842] = 1, [66843] = 2, [66844] = 3 } -- Call of the Elements / Ancestors / Spirits
+
+local slotNames = {}       -- slot -> { [totemName] = true }
+local slotStamp = {}       -- slot -> time the slot came up
 local knownTotemNames = {}
-local pendingSlots = {}
-local lastCastName, lastCastTime = nil, 0
+local recentCasts = {}     -- { name = ..., t = ... }
 
-local function TotemSlotUp(slot)
+local function Norm(name)
+    if type(name) ~= "string" then return nil end
+    name = name:gsub("%s+[IVXLC]+$", "")
+    return name
+end
+
+local function SlotUp(slot)
     if not GetTotemDuration then return false end
     local ok, dur = pcall(GetTotemDuration, slot)
     if not ok then return false end
@@ -88,24 +118,100 @@ local function TotemSlotUp(slot)
     return dur ~= nil
 end
 
-local function AssignSlot(slot, name)
-    totemSlotSpell[slot] = name
+local function ReadSlotName(slot)
+    if not GetTotemInfo then return nil end
+    local ok, _, totemName = pcall(GetTotemInfo, slot)
+    if ok and not MaxDps:issecretvalue(totemName) and type(totemName) == "string" and totemName ~= "" then
+        return Norm(totemName)
+    end
+end
+
+local multiCastCache = {}
+local function SlotAllows(slot, name)
+    local elem = TOTEM_ELEMENT[name]
+    if elem then return elem == slot end
+    if GetMultiCastTotemSpells then
+        local list = multiCastCache[slot]
+        if list == nil then
+            list = {}
+            local ok, spells = pcall(function() return { GetMultiCastTotemSpells(slot) } end)
+            if ok and spells then
+                for _, id in ipairs(spells) do
+                    local n = type(id) == "number" and C_Spell.GetSpellName(id)
+                    if n then list[Norm(n)] = true end
+                end
+            end
+            multiCastCache[slot] = list
+        end
+        if next(list) then return list[name] == true end
+    end
+    return true -- unknown: allow
+end
+
+local function IsCallSpell(spellId, name)
+    if CALL_SPELL_IDS[spellId] then return CALL_SPELL_IDS[spellId] end
+    for id, page in pairs(CALL_SPELL_IDS) do
+        if C_Spell.GetSpellName(id) == name then return page end
+    end
+    if name and name:find("^Call of the ") then
+        if name:find("Elements") then return 1 elseif name:find("Ancestors") then return 2 elseif name:find("Spirits") then return 3 end
+    end
+end
+
+local function CallPageNames(page)
+    local names = {}
+    if not GetActionInfo then return names end
+    for i = 1, 4 do
+        local ok, actionType, id = pcall(GetActionInfo, 132 + (page - 1) * 4 + i)
+        if ok and actionType == "spell" and type(id) == "number" and not MaxDps:issecretvalue(id) then
+            local n = Norm(C_Spell.GetSpellName(id))
+            if n then names[#names + 1] = n end
+        end
+    end
+    return names
+end
+
+local function AddToSlot(slot, name)
+    if not SlotAllows(slot, name) then return end
+    slotNames[slot] = slotNames[slot] or {}
+    slotNames[slot][name] = true
     knownTotemNames[name] = true
 end
 
+local function SetExact(slot, name)
+    slotNames[slot] = { [name] = true }
+    knownTotemNames[name] = true
+end
+
+local function NoteCast(name, now)
+    recentCasts[#recentCasts + 1] = { name = name, t = now }
+    for slot, stamp in pairs(slotStamp) do
+        if now - stamp <= TOTEM_PAIR_WINDOW then AddToSlot(slot, name) end
+    end
+end
+
+local function SlotCameUp(slot, now)
+    local exact = ReadSlotName(slot)
+    if exact then SetExact(slot, exact); slotStamp[slot] = nil; return end
+    slotNames[slot] = {}
+    slotStamp[slot] = now
+    for i = #recentCasts, 1, -1 do
+        local c = recentCasts[i]
+        if now - c.t > TOTEM_PAIR_WINDOW then break end
+        AddToSlot(slot, c.name)
+    end
+end
+
 local function SeedTotemSlots()
-    if not GetTotemInfo then return end
     for slot = 1, MAX_TOTEM_SLOTS do
-        if not TotemSlotUp(slot) then
-            totemSlotSpell[slot] = nil
-        elseif not totemSlotSpell[slot] then
-            local ok, _, totemName = pcall(GetTotemInfo, slot)
-            if ok and type(totemName) == "string" and not MaxDps:issecretvalue(totemName)
-               and totemName ~= "" then
-                AssignSlot(slot, (totemName:gsub("%s+[IVXLC]+$", "")))
-            end
+        if not SlotUp(slot) then
+            slotNames[slot] = nil
+        else
+            local exact = ReadSlotName(slot)
+            if exact then SetExact(slot, exact) end
         end
     end
+    slotStamp = {}
 end
 
 local totemFrame = CreateFrame("Frame")
@@ -113,43 +219,47 @@ totemFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 totemFrame:RegisterEvent("PLAYER_TOTEM_UPDATE")
 totemFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 totemFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+totemFrame:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
 totemFrame:SetScript("OnEvent", function(_, event, arg1, _, spellId)
     local now = GetTime()
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         if MaxDps:issecretvalue(spellId) then return end
         local name = spellId and C_Spell.GetSpellName(spellId)
         if not name then return end
-        lastCastName, lastCastTime = name, now
-        for slot, filledAt in pairs(pendingSlots) do
-            if now - filledAt <= TOTEM_PAIR_WINDOW then
-                AssignSlot(slot, name)
-            end
-            pendingSlots[slot] = nil
+        local page = IsCallSpell(spellId, name)
+        if page then
+            for _, n in ipairs(CallPageNames(page)) do NoteCast(n, now) end
+        else
+            NoteCast(Norm(name), now)
+        end
+        while #recentCasts > 0 and now - recentCasts[1].t > TOTEM_PAIR_WINDOW do
+            table.remove(recentCasts, 1)
         end
     elseif event == "PLAYER_TOTEM_UPDATE" then
         local slot = arg1
         if MaxDps:issecretvalue(slot) or type(slot) ~= "number" then return end
-        if TotemSlotUp(slot) then
-            if lastCastName and now - lastCastTime <= TOTEM_PAIR_WINDOW then
-                AssignSlot(slot, lastCastName)
-            else
-                pendingSlots[slot] = now
-            end
+        if SlotUp(slot) then
+            SlotCameUp(slot, now)
         else
-            totemSlotSpell[slot] = nil
-            pendingSlots[slot] = nil
+            slotNames[slot] = nil
+            slotStamp[slot] = nil
         end
+    elseif event == "ACTIONBAR_SLOT_CHANGED" then
+        multiCastCache = {}
     else
+        multiCastCache = {}
         SeedTotemSlots()
     end
 end)
 
 local function TotemActive(spellName)
+    spellName = Norm(spellName)
     if not spellName then return nil end
     for slot = 1, MAX_TOTEM_SLOTS do
-        if totemSlotSpell[slot] == spellName then
-            if TotemSlotUp(slot) then return true end
-            totemSlotSpell[slot] = nil
+        local names = slotNames[slot]
+        if names and names[spellName] then
+            if SlotUp(slot) then return true end
+            slotNames[slot] = nil
         end
     end
     if knownTotemNames[spellName] then return false end
@@ -193,7 +303,8 @@ function MaxDps.CacheSpells()
     end
     for id,duration in pairs(MaxDps.SHORT_BUFFS) do
         C_Spell.RequestLoadSpellData(id)
-        spellNameDuration[C_Spell.GetSpellName(id)] = duration
+        local n = C_Spell.GetSpellName(id)
+        if n then spellNameDuration[n] = duration end
     end
 
     local categories = GetCategoryEnum()
@@ -221,7 +332,8 @@ function MaxDps.CacheSpells()
         end
     end
     for spellID, duration in pairs(MaxDps.DOTS) do
-        MaxDps.DOTSName[C_Spell.GetSpellName(spellID)] = duration
+        local n = C_Spell.GetSpellName(spellID)
+        if n then MaxDps.DOTSName[n] = duration end
     end
 end
 
