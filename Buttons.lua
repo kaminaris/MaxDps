@@ -494,6 +494,10 @@ function MaxDps:Fetch(event)
     self:FetchLibActionButton()
     self:FetchBlizzard()
 
+    if IsAddOnLoaded('ActionbarPlus') then
+        self:FetchABP()
+    end
+
     -- It does not alter original button frames so it needs to be fetched too
     if IsAddOnLoaded('Bartender4') then
         self:Bartender4()
@@ -563,6 +567,18 @@ function MaxDps:Fetch(event)
     if self.rotationEnabled then
         self:EnableRotationTimer()
         self:InvokeNextSpell()
+    end
+end
+
+function MaxDps:FetchABP()
+    for f = 1, 10 do
+        for b = 1, 10 do
+            local buttonName = "ABP_2_0_F" .. f .. "Button" .. b
+            local button = _G[buttonName]
+            if button then
+                self:AddStandardButton(button)
+            end
+        end
     end
 end
 
