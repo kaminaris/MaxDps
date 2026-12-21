@@ -54,10 +54,10 @@ function Custom:OnEnable()
     self.classList = {}
     self.specList = {}
 
-    for i = 1, MaxDps.IsClassicWow() and 11 or GetNumClasses() do -- Classic only returns 9 but Druid is 11
+    for i = 1, ((MaxDps.IsClassicWow() or MaxDps:IsForeverWow()) and 11) or GetNumClasses() do -- Classic only returns 9 but Druid is 11
         local classDisplayName, classTag, classId = GetClassInfo(i)
         if classId then
-            if not ((i==6 or i==10) and MaxDps.IsClassicWow()) then -- Skip DK 6 and Monk 10 in Classic but continue to Druid 11
+            if not ((i==6 or i==10) and (MaxDps.IsClassicWow() or MaxDps:IsForeverWow())) then -- Skip DK 6 and Monk 10 in Classic but continue to Druid 11
                 --print('MaxDps: Found class ' .. classDisplayName .. ' (' .. classTag .. ') with ID ' .. classId)
                 if classDisplayName and classTag and classId then
                     TableInsert(self.classList, {
