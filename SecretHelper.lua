@@ -55,10 +55,12 @@ local function SafeCategorySet(category)
 end
 
 local PLAYER_SCOPED_IDS = {
-    8075,
-    8835,
-    3599,
-    8190,
+    8075, -- Strength of Earth Totem
+    8835, -- Grace of Air Totem
+    3599, -- Searing Totem
+    8190, -- Magma Totem
+    5171, -- Slice and Dice Rank 1
+    6774, -- Slice and Dice Rank 2
 }
 
 local function IsPlayerScoped(spellID)
