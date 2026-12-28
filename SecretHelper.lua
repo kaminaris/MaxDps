@@ -4,7 +4,9 @@ local GetTime = GetTime
 local ipairs = ipairs
 local pcall = pcall
 local C_Spell_GetOverrideSpell = C_Spell and C_Spell.GetOverrideSpell
-local C_Spell_GetSpellName = MaxDps and MaxDps.GetSpellName
+local C_Spell_GetSpellName = MaxDps and function(spellID)
+    return MaxDps:GetSpellName(spellID)
+end
 
 local overrideSpellCache = {}
 local overrideCacheTime = -1

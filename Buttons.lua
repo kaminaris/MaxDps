@@ -1281,8 +1281,9 @@ function MaxDps:GlowCooldownMidnight(spellId, condition)
 end
 
 function MaxDps:NormalizeName(name)
-    if not name then return end
-    return name and (name:gsub("\226\128\153", "'")) -- U+2019 -> U+0027
+    if type(name) == "table" then name = name.name end
+    if type(name) ~= "string" or self:issecretvalue(name) then return end
+    return string.gsub(name, "\226\128\153", "'") -- U+2019 -> U+0027
 end
 
 function MaxDps:GlowSpell(spellId)
@@ -1317,9 +1318,9 @@ function MaxDps:GlowSpell(spellId)
         local searchName = GetSpellName and GetSpellName(spellId) or GetSpellInfo(spellId)
         searchName = self:NormalizeName(searchName)
         for spellid,v in pairs(self.Spells) do
-            local knownSpellName = GetSpellName and GetSpellName(spellid) or GetSpellInfo(spellId)
+            local knownSpellName = GetSpellName and GetSpellName(spellid) or GetSpellInfo(spellid)
             knownSpellName = self:NormalizeName(knownSpellName)
-            if searchName == knownSpellName then
+            if searchName and knownSpellName and searchName == knownSpellName then
                 for _, button in pairs(self.Spells[spellid]) do
                     self:Glow(button, 'next', nil, 'normal')
                 end
