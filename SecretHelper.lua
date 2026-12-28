@@ -3,7 +3,8 @@ local addonName, MaxDps = ...
 local GetTime = GetTime
 local ipairs = ipairs
 local pcall = pcall
-local C_Spell_GetOverrideSpell          = C_Spell and C_Spell.GetOverrideSpell
+local C_Spell_GetOverrideSpell = C_Spell and C_Spell.GetOverrideSpell
+local C_Spell_GetSpellName = MaxDps and MaxDps.GetSpellName
 
 local overrideSpellCache = {}
 local overrideCacheTime = -1
@@ -66,10 +67,10 @@ local PLAYER_SCOPED_IDS = {
 local function IsPlayerScoped(spellID)
     if not spellID then return false end
     if C_Spell.IsSpellHelpful(spellID) then return true end
-    local name = C_Spell.GetSpellName(spellID)
+    local name = C_Spell_GetSpellName(spellID)
     if not name then return false end
     for i = 1, #PLAYER_SCOPED_IDS do
-        if C_Spell.GetSpellName(PLAYER_SCOPED_IDS[i]) == name then return true end
+        if C_Spell_GetSpellName(PLAYER_SCOPED_IDS[i]) == name then return true end
     end
     return false
 end
@@ -139,7 +140,7 @@ local function SlotAllows(slot, name)
             local ok, spells = pcall(function() return { GetMultiCastTotemSpells(slot) } end)
             if ok and spells then
                 for _, id in ipairs(spells) do
-                    local n = type(id) == "number" and C_Spell.GetSpellName(id)
+                    local n = type(id) == "number" and C_Spell_GetSpellName(id)
                     if n then list[Norm(n)] = true end
                 end
             end
@@ -153,7 +154,7 @@ end
 local function IsCallSpell(spellId, name)
     if CALL_SPELL_IDS[spellId] then return CALL_SPELL_IDS[spellId] end
     for id, page in pairs(CALL_SPELL_IDS) do
-        if C_Spell.GetSpellName(id) == name then return page end
+        if C_Spell_GetSpellName(id) == name then return page end
     end
     if name and name:find("^Call of the ") then
         if name:find("Elements") then return 1 elseif name:find("Ancestors") then return 2 elseif name:find("Spirits") then return 3 end
@@ -166,7 +167,7 @@ local function CallPageNames(page)
     for i = 1, 4 do
         local ok, actionType, id = pcall(GetActionInfo, 132 + (page - 1) * 4 + i)
         if ok and actionType == "spell" and type(id) == "number" and not MaxDps:issecretvalue(id) then
-            local n = Norm(C_Spell.GetSpellName(id))
+            local n = Norm(C_Spell_GetSpellName(id))
             if n then names[#names + 1] = n end
         end
     end
@@ -226,7 +227,7 @@ totemFrame:SetScript("OnEvent", function(_, event, arg1, _, spellId)
     local now = GetTime()
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         if MaxDps:issecretvalue(spellId) then return end
-        local name = spellId and C_Spell.GetSpellName(spellId)
+        local name = spellId and C_Spell_GetSpellName(spellId)
         if not name then return end
         local page = IsCallSpell(spellId, name)
         if page then
@@ -269,7 +270,7 @@ local function TotemActive(spellName)
 end
 
 function MaxDps.IsTotemActive(spellID)
-    return TotemActive(spellID and C_Spell.GetSpellName(spellID)) == true
+    return TotemActive(spellID and C_Spell_GetSpellName(spellID)) == true
 end
 
 function MaxDps.CacheSpells()
@@ -292,7 +293,7 @@ function MaxDps.CacheSpells()
             )
 
             if itemInfo and itemInfo.spellID then
-                local spellName = C_Spell.GetSpellName(itemInfo.spellID)
+                local spellName = C_Spell_GetSpellName(itemInfo.spellID)
 
                 if spellName then
                     spellBookCache[spellName] = spellBookCache[spellName] or {}
@@ -305,7 +306,7 @@ function MaxDps.CacheSpells()
     end
     for id,duration in pairs(MaxDps.SHORT_BUFFS) do
         C_Spell.RequestLoadSpellData(id)
-        local n = C_Spell.GetSpellName(id)
+        local n = C_Spell_GetSpellName(id)
         if n then spellNameDuration[n] = duration end
     end
 
@@ -317,13 +318,13 @@ function MaxDps.CacheSpells()
             for _, id in ipairs(cooldownIDs) do
                 local ok, info = pcall(C_CooldownViewer.GetCooldownViewerCooldownInfo, id)
                 if ok and info and info.spellID then
-                    local name = C_Spell.GetSpellName(info.spellID)
+                    local name = C_Spell_GetSpellName(info.spellID)
                     if name and not spellNameTrackedID[name] then
                         spellNameTrackedID[name] = info.spellID
                     end
                     if type(info.linkedSpellIDs) == "table" then
                         for _, linkedID in ipairs(info.linkedSpellIDs) do
-                            local linkedName = type(linkedID) == "number" and C_Spell.GetSpellName(linkedID)
+                            local linkedName = type(linkedID) == "number" and C_Spell_GetSpellName(linkedID)
                             if linkedName and not spellNameTrackedID[linkedName] then
                                 spellNameTrackedID[linkedName] = info.spellID
                             end
@@ -334,7 +335,7 @@ function MaxDps.CacheSpells()
         end
     end
     for spellID, duration in pairs(MaxDps.DOTS) do
-        local n = C_Spell.GetSpellName(spellID)
+        local n = C_Spell_GetSpellName(spellID)
         if n then MaxDps.DOTSName[n] = duration end
     end
 end
@@ -471,7 +472,7 @@ local function makeWatcher()
         watcher:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
         watcher:SetScript("OnEvent", function(_, _, _, _, spellId)
             if MaxDps:issecretvalue(spellId) then return end
-            local origSpellName = C_Spell.GetSpellName(spellId)
+            local origSpellName = C_Spell_GetSpellName(spellId)
             if origSpellName then
                 watcherExpire = MaxDps.DOTS[spellId] and GetTime() + MaxDps.DOTS[spellId]
                 or MaxDps.DOTSName[origSpellName] and GetTime() + MaxDps.DOTSName[origSpellName]
@@ -532,7 +533,7 @@ end
 
 function MaxDps.IsTrackedAuraActive(spellID)
     if not spellID then return nil end
-    local origSpellName = C_Spell.GetSpellName(spellID)
+    local origSpellName = C_Spell_GetSpellName(spellID)
 
     local spells = spellBookCache[origSpellName]
     local highestSpellRank = nil
@@ -607,7 +608,7 @@ function MaxDps.IsDurationObjectActive(durObj)
 end
 
 function MaxDps.IsSpellOnCooldown(spellID, ignoregcd)
-    local origSpellName = C_Spell.GetSpellName(spellID)
+    local origSpellName = C_Spell_GetSpellName(spellID)
     local spells = spellBookCache[origSpellName]
     if not spells or #spells == 0 then return true end
     local lastSpellID = spells[#spells]
@@ -672,7 +673,7 @@ function MaxDps.Stacks(_unit, spellID, filter)
     else
         UID = "target"
     end
-    local spellName = C_Spell.GetSpellName(spellID)
+    local spellName = C_Spell_GetSpellName(spellID)
 
     local tracked =
         UID and

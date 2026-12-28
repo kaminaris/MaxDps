@@ -1280,6 +1280,11 @@ function MaxDps:GlowCooldownMidnight(spellId, condition)
     end
 end
 
+function MaxDps:NormalizeName(name)
+    if not name then return end
+    return name and (name:gsub("\226\128\153", "'")) -- U+2019 -> U+0027
+end
+
 function MaxDps:GlowSpell(spellId)
     local BaseSpellID = spellId and FindBaseSpellByID(spellId) or nil
     local overrideID = spellId and FindSpellOverrideByID(spellId) or nil
@@ -1310,8 +1315,10 @@ function MaxDps:GlowSpell(spellId)
     if (MaxDps:IsRetailWow() and not foundspell) or (MaxDps:IsForeverWow() or MaxDps:IsClassicWow() or MaxDps:IsTBCWow()) then
         C_Spell.RequestLoadSpellData(spellId)
         local searchName = GetSpellName and GetSpellName(spellId) or GetSpellInfo(spellId)
+        searchName = self:NormalizeName(searchName)
         for spellid,v in pairs(self.Spells) do
             local knownSpellName = GetSpellName and GetSpellName(spellid) or GetSpellInfo(spellId)
+            knownSpellName = self:NormalizeName(knownSpellName)
             if searchName == knownSpellName then
                 for _, button in pairs(self.Spells[spellid]) do
                     self:Glow(button, 'next', nil, 'normal')

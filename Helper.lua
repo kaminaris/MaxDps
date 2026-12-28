@@ -3354,3 +3354,9 @@ function MaxDps:SetupAuraContainer(spellIDTable, AuraIDTable)
         end
     end
 end
+
+function MaxDps:GetSpellName(spellID)
+    local name = spellID and C_Spell.GetSpellName(spellID)
+    name = name and MaxDps:NormalizeName(name)
+    return name
+end
